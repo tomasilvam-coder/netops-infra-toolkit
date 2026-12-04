@@ -1,0 +1,111 @@
+name: CI/CD Pipeline - Integration Solutions
+
+on:
+  push:
+    branches:
+      - develop
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+  security-events: write
+  pull-requests: read
+
+jobs:
+  # 1. CONSTRUCCIÓN Y PRUEBAS UNITARIAS EN DOCKER
+  build-and-test:
+    name: Build Docker & Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout del código
+        uses: actions/checkout@v4
+
+      - name: Construir imagen Docker
+        run: docker build -t netops-infra-toolkit:ci .
+
+      - name: Ejecutar pruebas unitarias (Jest) dentro del contenedor
+        run: docker run --rm netops-infra-toolkit:ci npm test
+
+  # 2. ANÁLISIS ESTÁTICO: SONARCLOUD (En PR a main)
+  sonarcloud:
+    name: SonarCloud Static Analysis
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request' && github.base_ref == 'main'
+    steps:
+      - name: Checkout del código
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Análisis con SonarCloud
+        uses: SonarSource/sonarcloud-github-action@master
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        with:
+          args: >
+            -Dsonar.qualitygate.wait=true
+
+# 3. ANÁLISIS DE SEGURIDAD: SNYK (En PR a main)
+  snyk-security:
+    name: Snyk Static & Dependency Analysis
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request' && github.base_ref == 'main'
+    steps:
+      - name: Checkout del código
+        uses: actions/checkout@v4
+
+      - name: Ejecutar Snyk Code (Análisis estático Node.js)
+        uses: snyk/actions/node@master
+        continue-on-error: true
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+        with:
+          command: code test
+          args: --severity-threshold=critical
+
+  # 4. GITHUB ADVANCED SECURITY (Dependencias y CodeQL)
+  github-advanced-security:
+    name: GitHub Advanced Security
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout del código
+        uses: actions/checkout@v4
+
+      - name: Revisión de dependencias (Dependency Review)
+        if: github.event_name == 'pull_request'
+        uses: actions/dependency-review-action@v4
+        with:
+          fail-on-severity: critical
+
+      - name: Inicializar CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: javascript-typescript
+
+      - name: Ejecutar análisis CodeQL
+        uses: github/codeql-action/analyze@v3
+
+  # 5. DOCKER SCOUT Y DESPLIEGUE A DOCKER HUB
+  scout-and-deploy:
+    name: Docker Scout & Push to Docker Hub
+    runs-on: ubuntu-latest
+    needs: [build-and-test, sonarcloud, snyk-security, github-advanced-security]
+    if: |
+      always() &&
+      needs.build-and-test.result == 'success' &&
+      needs.github-advanced-security.result == 'success' &&
+      (needs.sonarcloud.result == 'success' || needs.sonarcloud.result == 'skipped') &&
+      (needs.snyk-security.result == 'success' || needs.snyk-security.result == 'skipped')
+
+    steps:
+      - name: Checkout del código
+        uses: actions/checkout@v4
+
+      - name: Login en Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
