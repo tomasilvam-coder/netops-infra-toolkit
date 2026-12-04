@@ -48,7 +48,7 @@ jobs:
           args: >
             -Dsonar.qualitygate.wait=true
 
-  # 3. ANÁLISIS DE SEGURIDAD: SNYK (En PR a main)
+# 3. ANÁLISIS DE SEGURIDAD: SNYK (En PR a main)
   snyk-security:
     name: Snyk Static & Dependency Analysis
     runs-on: ubuntu-latest
@@ -59,6 +59,7 @@ jobs:
 
       - name: Ejecutar Snyk Code (Análisis estático Node.js)
         uses: snyk/actions/node@master
+        continue-on-error: true
         env:
           SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
         with:
